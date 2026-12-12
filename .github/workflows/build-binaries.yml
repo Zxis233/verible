@@ -1,0 +1,132 @@
+name: Build and publish x86_64 prerelease
+run-name: Verible x86_64 prerelease from ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  USE_BAZEL_VERSION: '7.6.1' # Keep in sync with .github/settings.sh
+  GIT_VERSION: ${{ github.sha }}
+
+jobs:
+  build:
+    name: Build and test ${{ matrix.platform }} x86_64
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            runner: ubuntu-24.04
+          - platform: windows
+            runner: windows-2022
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-14 g++-14
+
+      - name: Install Windows build dependencies
+        if: runner.os == 'Windows'
+        run: choco install winflexbison3 -y --no-progress
+
+      - name: Cache Bazel dependencies and build outputs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bazel-cache
+          key: bazel-${{ runner.os }}-x64-${{ env.USE_BAZEL_VERSION }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}-${{ github.sha }}
+          restore-keys: |
+            bazel-${{ runner.os }}-x64-${{ env.USE_BAZEL_VERSION }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}-
+
+      - name: Build Verible and run formatter tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = X64
+          bazel=(bazelisk)
+          flags=(-c opt --noshow_progress
+                 "--repository_cache=$RUNNER_TEMP/bazel-cache/repos"
+                 "--disk_cache=$RUNNER_TEMP/bazel-cache/actions")
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # Keep Bazel paths short and pass //target labels unchanged to Bazel.
+            export MSYS2_ARG_CONV_EXCL='*'
+            BAZEL_SH="$(cygpath -w /usr/bin/bash.exe)"
+            export BAZEL_SH
+            bazel+=(--output_user_root=C:/b)
+            flags+=(--config=msvc)
+          else
+            export CC=/usr/bin/gcc-14 CXX=/usr/bin/g++-14
+            flags+=(--config=create_static_linked_executables)
+          fi
+
+          "${bazel[@]}" build "${flags[@]}" //:install-binaries
+          "${bazel[@]}" test "${flags[@]}" --test_output=errors \
+            //verible/verilog/formatting:formatter_align_test \
+            //verible/verilog/formatting:formatter_module_test
+
+      - name: Package and check the installed formatter
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          bash .github/bin/simple-install.sh verible-release/bin
+          cp LICENSE verible-release/
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            verible-release/bin/verible-verilog-format.exe --version
+            7z a -tzip dist/verible-windows-x86_64.zip verible-release
+          else
+            verible-release/bin/verible-verilog-format --version
+            tar -czf dist/verible-linux-x86_64.tar.gz verible-release
+          fi
+
+      - name: Upload package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verible-${{ matrix.platform }}-x86_64
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  prerelease:
+    name: Publish GitHub prerelease
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch both packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: verible-*-x86_64
+          merge-multiple: true
+          path: dist
+
+      - name: Publish packages and SHA-256 checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages=(verible-linux-x86_64.tar.gz verible-windows-x86_64.zip)
+          for package in "${packages[@]}"; do
+            test -s "$package"
+          done
+          sha256sum "${packages[@]}" > SHA256SUMS
+          tag="pre-x64-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" "${packages[@]}" SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --latest=false \
+            --title "Verible x86_64 prerelease (${GITHUB_SHA:0:12})" \
+            --notes "Windows x86_64 and static Linux x86_64 builds from commit $GITHUB_SHA."

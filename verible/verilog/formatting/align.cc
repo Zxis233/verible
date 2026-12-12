@@ -192,19 +192,13 @@ static bool IgnoreCommentsAndPreprocessingDirectives(
       verilog_tokentype(token_range.front().TokenEnum()));
 }
 
-static bool IgnoreWithinPortDeclarationPartitionGroup(
-    const TokenPartitionTree &partition) {
-  const auto &uwline = partition.Value();
-  const auto token_range = uwline.TokensRange();
-  CHECK(!token_range.empty());
-  if (IgnoreCommentsAndPreprocessingDirectives(partition)) return true;
-
-  // Ignore .x or .x(x) port declarations.
-  // These can appear in a list_of_port_or_port_declarations.
-  CHECK_NOTNULL(uwline.Origin());
-  return uwline.Origin()->Kind() == verible::SymbolKind::kNode &&
-         verible::SymbolCastToNode(*uwline.Origin())
-             .MatchesTag(NodeEnum::kPort);
+// Exclude named connections, concatenations and selects. Escaped identifiers
+// also need their original whitespace before the trailing comma.
+static bool IsBarePortName(const Symbol &port) {
+  const auto *name = verible::GetLeftmostLeaf(port);
+  return name &&
+         name->get().token_enum() == verilog_tokentype::SymbolIdentifier &&
+         name == verible::GetRightmostLeaf(port);
 }
 
 static bool IgnoreWithinStructUnionMemberPartitionGroup(
@@ -413,6 +407,11 @@ class PortDeclarationColumnSchemaScanner : public VerilogColumnSchemaScanner {
     VLOG(2) << __FUNCTION__ << ", node: " << tag << " at "
             << TreePathFormatter(Path());
     switch (tag) {
+      case NodeEnum::kPort:
+        // A bare continuation has no direction or type columns. Use the
+        // path of the identifier in kPortDeclaration for its only cell.
+        ReserveNewColumn(node, FlushLeft, SyntaxTreePath{3});
+        return;
       case NodeEnum::kPackedDimensions: {
         // Kludge: kPackedDimensions can appear in paths
         //   [1,0,3] inside a kNetDeclaration and at
@@ -1585,9 +1584,25 @@ using AlignSyntaxGroupsFunction =
 
 static std::vector<AlignablePartitionGroup> AlignPortDeclarations(
     const TokenPartitionRange &full_range, const FormatStyle &vstyle) {
+  // FilterAlignablePartitions visits rows in source order. Start aligning
+  // bare names only after an ANSI declaration. Including the extra padding
+  // in infer mode would affect its decision for the whole group.
+  const bool align_names =
+      vstyle.port_declarations_alignment == verible::AlignmentPolicy::kAlign;
+  bool in_declaration = false;
+  const auto ignore = [&](const TokenPartitionTree &partition) {
+    if (IgnoreCommentsAndPreprocessingDirectives(partition)) return true;
+    const auto &origin = *partition.Value().Origin();
+    if (origin.Tag() == verible::NodeTag(NodeEnum::kPort)) {
+      return !align_names || !in_declaration || !IsBarePortName(origin);
+    }
+    in_declaration =
+        origin.Tag() == verible::NodeTag(NodeEnum::kPortDeclaration);
+    return false;
+  };
   return ExtractAlignablePartitionGroups(
       PartitionBetweenBlankLines(AlignableSyntaxSubtype::kPortDeclaration),
-      &IgnoreWithinPortDeclarationPartitionGroup, full_range, vstyle);
+      ignore, full_range, vstyle);
 }
 
 static std::vector<AlignablePartitionGroup> AlignStructUnionMembers(
@@ -1686,7 +1701,7 @@ static std::vector<AlignablePartitionGroup> AlignParameterDeclarations(
     const TokenPartitionRange &full_range, const FormatStyle &vstyle) {
   return ExtractAlignablePartitionGroups(
       PartitionBetweenBlankLines(AlignableSyntaxSubtype::kParameterDeclaration),
-      &IgnoreWithinPortDeclarationPartitionGroup, full_range, vstyle);
+      &IgnoreCommentsAndPreprocessingDirectives, full_range, vstyle);
 }
 
 static std::vector<AlignablePartitionGroup> AlignStatements(

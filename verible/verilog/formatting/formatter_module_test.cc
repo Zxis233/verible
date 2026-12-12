@@ -1019,13 +1019,13 @@ static constexpr FormatterTestCase kModuleFormatterTestCases[] = {
      "  DSCRATCH0,\n"
      "  DSCRATCH1\n"
      "};\n"},
-    /* TODO(b/158131099): to fix these, reinterpret 'b' as a kPortDeclaration
+    // Bare names inherit the direction and type of the preceding declaration.
     {"module somefunction ("
      "input logic clk, input a, b);endmodule",
      "module somefunction (\n"
      "    input logic clk,\n"
      "    input       a,\n"  // type missing
-     "                b\n"  // type and direction missing
+     "                b\n"   // type and direction missing
      ");\n"
      "endmodule\n"},
     {"module somefunction ("
@@ -1033,10 +1033,9 @@ static constexpr FormatterTestCase kModuleFormatterTestCases[] = {
      "module somefunction (\n"
      "    input logic clk,\n"
      "          int   a,\n"  // direction missing
-     "                b\n"  // type and direction missing
+     "                b\n"   // type and direction missing
      ");\n"
      "endmodule\n"},
-     */
     {"module foo(\n"
      "//c1\n"
      "input wire x , \n"

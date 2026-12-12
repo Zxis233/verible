@@ -357,6 +357,24 @@ This also implies that previously aligned code will most likely remain aligned.
 Finally, if none of the above conditions hold, the formatter will leave the
 original code as-is, preserving all pre-existing spaces.
 
+### Port declarations with shared types
+
+With `--port_declarations_alignment=align`, simple port names that share a
+direction and type line up with the first name. For example, the formatter
+aligns `rst` and `flush` with `clk` in `input logic clk, rst, flush`.
+
+```systemverilog
+module m (
+    input  logic clk,
+                 rst,
+                 flush,
+    output logic done
+);
+endmodule
+```
+
+The default `infer` mode keeps the usual port indentation for these names.
+
 ### Alignment Group Boundaries
 
 By default, an aligned section (e.g. a block of module items, statements, or

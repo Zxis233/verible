@@ -3209,6 +3209,72 @@ TEST(FormatterEndToEndTest, AlignFormatterTestCases) {
   RunFormatterTestCases40(kAlignFormatterTestCases);
 }
 
+TEST(FormatterEndToEndTest, AlignInheritedPortNames) {
+  static constexpr FormatterTestCase kTestCases[] = {
+      {"module m(input logic clk, rst, flush);endmodule",
+       "module m (\n"
+       "    input logic clk,\n"
+       "                rst,\n"
+       "                flush\n"
+       ");\n"
+       "endmodule\n"},
+      {"module m(input logic clk, rst, flush, output logic done);endmodule",
+       "module m (\n"
+       "    input  logic clk,\n"
+       "                 rst,\n"
+       "                 flush,\n"
+       "    output logic done\n"
+       ");\n"
+       "endmodule\n"},
+      {"module m(input logic clk, rst, input logic [31:0] data_a, data_b, "
+       "output logic valid);endmodule",
+       "module m (\n"
+       "    input  logic        clk,\n"
+       "                        rst,\n"
+       "    input  logic [31:0] data_a,\n"
+       "                        data_b,\n"
+       "    output logic        valid\n"
+       ");\n"
+       "endmodule\n"},
+      // Only names following a declaration belong in the identifier column.
+      {"module m(a, b, input logic clk, rst, \\rst.n , .x(x), {c,d}, "
+       "output logic done);endmodule",
+       "module m (\n"
+       "    a,\n"
+       "    b,\n"
+       "    input  logic clk,\n"
+       "                 rst,\n"
+       "    \\rst.n ,\n"
+       "    .x(x),\n"
+       "    {c, d},\n"
+       "    output logic done\n"
+       ");\n"
+       "endmodule\n"},
+  };
+  FormatStyle style;
+  style.port_declarations_alignment = AlignmentPolicy::kAlign;
+  RunFormatterTestCases(style, kTestCases);
+}
+
+TEST(FormatterEndToEndTest, InheritedPortNamesOtherPolicies) {
+  static constexpr FormatterTestCase kTestCases[] = {
+      {"module m(input logic clk, rst, flush);endmodule",
+       "module m (\n"
+       "    input logic clk,\n"
+       "    rst,\n"
+       "    flush\n"
+       ");\n"
+       "endmodule\n"},
+  };
+  FormatStyle style;
+  for (const auto policy :
+       {AlignmentPolicy::kInferUserIntent, AlignmentPolicy::kFlushLeft,
+        AlignmentPolicy::kPreserve}) {
+    style.port_declarations_alignment = policy;
+    RunFormatterTestCases(style, kTestCases);
+  }
+}
+
 TEST(FormatterEndToEndTest, AlignmentGroupBoundaryNone) {
   // Default behavior: separator comments and blank lines do NOT break groups.
   static constexpr FormatterTestCase kTestCases[] = {
